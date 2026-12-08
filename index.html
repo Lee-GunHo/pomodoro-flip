@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pomodoro Flip</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@600&display=swap" rel="stylesheet">
+<style>
+  :root { --card: #161616; --digit: #bdbdbd; --h: min(42vw, 60vh); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--digit);
+    font-family: "Oswald", Impact, "Arial Narrow", sans-serif; overflow: hidden; user-select: none; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  .clock { position: relative; display: flex; gap: calc(var(--h) * .05); }
+  .clock::before { content: ""; position: absolute; left: -100vw; right: -100vw; top: 50%; height: 1px; background: #222; z-index: -1; }
+
+  .card { position: relative; width: var(--h); height: var(--h); perspective: calc(var(--h) * 4);
+    font-size: calc(var(--h) * .72); line-height: var(--h); text-align: center; letter-spacing: -.02em; }
+  .half, .flap { position: absolute; left: 0; width: 100%; height: 50%; overflow: hidden; background: var(--card); backface-visibility: hidden; }
+  .top, .flap.t { top: 0; border-radius: 14px 14px 0 0; transform-origin: bottom; }
+  .bottom, .flap.b { bottom: 0; border-radius: 0 0 14px 14px; transform-origin: top; }
+  .half span, .flap span { position: absolute; left: 0; width: 100%; height: var(--h); }
+  .bottom span, .flap.b span { top: calc(var(--h) / -2); }
+  .top::after, .flap.t::after { content: ""; position: absolute; inset: auto 0 0 0; height: 2px; background: #000; } /* the hinge line */
+  .flap { visibility: hidden; }
+
+  .label { position: absolute; left: calc(var(--h) * .07); bottom: calc(var(--h) * .06);
+    font-size: calc(var(--h) * .085); line-height: 1; letter-spacing: .04em; color: #9a9a9a; z-index: 2; }
+
+  .controls { display: flex; align-items: center; gap: 22px; }
+  button { background: none; border: 0; padding: 6px; color: #8a8a8a; cursor: pointer; border-radius: 50%; }
+  button:hover { color: #ddd; }
+  button:focus-visible { outline: 2px solid #666; outline-offset: 2px; }
+  button svg { width: 24px; height: 24px; display: block; }
+  #toggle { width: 40px; height: 40px; background: #3a3a3a; color: #ddd; display: grid; place-items: center; }
+  #toggle svg { width: 18px; height: 18px; }
+  .bar { width: 44px; height: 4px; border-radius: 2px; background: #222; overflow: hidden; margin-top: -2.5vh; }
+  .bar div { height: 100%; width: 0; background: #9a9a9a; }
+  #settings { position: fixed; right: 20px; bottom: 20px; background: #111; border: 1px solid #2a2a2a; border-radius: 12px;
+    padding: 16px 18px; font-family: system-ui, sans-serif; font-size: 14px; color: #bbb; display: grid; gap: 10px; }
+  #settings[hidden] { display: none; }
+  #settings label { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  #settings input { width: 64px; background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
+    padding: 5px 8px; font: inherit; text-align: right; }
+</style>
+</head>
+<body>
+<main>
+  <div class="clock">
+    <div class="card" id="min"></div>
+    <div class="card" id="sec"></div>
+    <span class="label" id="label">FOCUS</span>
+  </div>
+  <div class="controls">
+    <button id="reset" title="리셋 (R)" aria-label="리셋">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>
+    </button>
+    <button id="toggle" title="시작/일시정지 (Space)" aria-label="시작"></button>
+    <button id="skip" title="다음 세션 (S)" aria-label="다음 세션">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 5l9 7-9 7zM18 5v14"/></svg>
+    </button>
+    <button id="gear" title="시간 설정" aria-label="시간 설정" aria-controls="settings" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+    </button>
+  </div>
+  <div class="bar"><div id="progress"></div></div>
+</main>
+<form id="settings" hidden>
+  <label>집중 (분) <input type="number" name="focus" min="1" max="180" required></label>
+  <label>짧은 휴식 (분) <input type="number" name="short" min="1" max="60" required></label>
+  <label>긴 휴식 (분) <input type="number" name="long" min="1" max="120" required></label>
+</form>
+
+<script>
+const MODES = { focus: { label: "FOCUS", min: 25 }, short: { label: "BREAK", min: 5 }, long: { label: "LONG BREAK", min: 15 } };
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
+const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+
+// Build one flip card: static top/bottom halves + two animated flaps.
+function makeCard(el) {
+  el.innerHTML = '<div class="half top"><span></span></div><div class="half bottom"><span></span></div>' +
+                 '<div class="flap t"><span></span></div><div class="flap b"><span></span></div>';
+  const [top, bottom, ft, fb] = el.querySelectorAll("span");
+  let cur = null;
+  return value => {
+    if (value === cur) return;
+    const old = cur ?? value; cur = value;
+    if (old === value) { top.textContent = bottom.textContent = value; return; }
+    // New value appears behind the top flap; old value stays on the bottom until the lower flap lands.
+    top.textContent = value; bottom.textContent = old; ft.textContent = old; fb.textContent = value;
+    const [a, b] = [ft.parentNode, fb.parentNode];
+    a.style.visibility = b.style.visibility = "visible";
+    a.animate([{ transform: "rotateX(0)" }, { transform: "rotateX(-90deg)" }], { duration: 250, easing: "ease-in", fill: "forwards" });
+    b.animate([{ transform: "rotateX(90deg)" }, { transform: "rotateX(0)" }], { duration: 250, delay: 250, easing: "ease-out", fill: "forwards" })
+     .onfinish = () => { if (cur === value) bottom.textContent = value; a.style.visibility = b.style.visibility = "hidden"; };
+  };
+}
+
+const setMin = makeCard(document.getElementById("min"));
+const setSec = makeCard(document.getElementById("sec"));
+const $ = id => document.getElementById(id);
+
+let mode = "focus", done = 0, remaining = MODES.focus.min * 60, endAt = null, tick = null;
+
+function render() {
+  const s = Math.max(0, Math.ceil(remaining));
+  setMin(String(Math.floor(s / 60)).padStart(2, "0"));
+  setSec(String(s % 60).padStart(2, "0"));
+  $("label").textContent = MODES[mode].label;
+  $("progress").style.width = (100 * (1 - remaining / (MODES[mode].min * 60))) + "%";
+  $("toggle").innerHTML = endAt ? PAUSE : PLAY;
+  $("toggle").setAttribute("aria-label", endAt ? "일시정지" : "시작");
+  document.title = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} · ${MODES[mode].label}`;
+}
+
+function start() {
+  endAt = Date.now() + remaining * 1000; // wall-clock target, so background-tab throttling can't drift the timer
+  tick = setInterval(() => {
+    remaining = (endAt - Date.now()) / 1000;
+    if (remaining <= 0) { beep(); next(true); } else render();
+  }, 200);
+  render();
+}
+function pause() { clearInterval(tick); endAt = null; render(); }
+function toggle() { endAt ? pause() : start(); }
+function reset() { pause(); remaining = MODES[mode].min * 60; render(); }
+
+// Focus → short break, every 4th focus → long break; break → focus.
+function next(autoStart = false) {
+  pause();
+  if (mode === "focus") { done++; mode = done % 4 === 0 ? "long" : "short"; } else mode = "focus";
+  remaining = MODES[mode].min * 60;
+  autoStart ? start() : render();
+}
+
+function beep() {
+  const ctx = new AudioContext();
+  [0, .35, .7].forEach(t => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(.25, ctx.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + t + .3);
+    o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + .3);
+  });
+}
+
+$("toggle").onclick = toggle; $("reset").onclick = reset; $("skip").onclick = () => next();
+
+// Settings: saved in localStorage; a change applies right away unless the timer is running.
+const form = $("settings");
+// Storage can be blocked (private mode, data: URLs): then settings just don't persist.
+const store = { get() { try { return JSON.parse(localStorage.getItem("pomodoro-minutes")) || {}; } catch { return {}; } },
+                set(v) { try { localStorage.setItem("pomodoro-minutes", JSON.stringify(v)); } catch {} } };
+const saved = store.get();
+for (const k in MODES) { if (saved[k] > 0) MODES[k].min = saved[k]; form.elements[k].value = MODES[k].min; }
+remaining = MODES[mode].min * 60;
+form.oninput = e => {
+  const v = Math.round(+e.target.value);
+  if (!e.target.checkValidity() || !v) return; // ignore empty/out-of-range while typing
+  MODES[e.target.name].min = v;
+  store.set(Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, m.min])));
+  if (!endAt && e.target.name === mode) reset();
+};
+form.onsubmit = e => e.preventDefault();
+$("gear").onclick = () => { form.hidden = !form.hidden; $("gear").setAttribute("aria-expanded", !form.hidden); };
+
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return; // let the number fields take keys
+  if (e.code === "Space") { e.preventDefault(); toggle(); }
+  else if (e.key === "r") reset();
+  else if (e.key === "s") next();
+});
+render();
+</script>
+</body>
+</html>
